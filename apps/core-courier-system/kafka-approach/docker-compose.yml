@@ -1,0 +1,237 @@
+services:
+  # --- Application Services ---
+  first-mile:
+    build: ./first-mile
+    labels:
+      approach: kafka
+    ports:
+      - "8081:8080"
+    environment:
+      - OTEL_SERVICE_NAME=first-mile
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
+      - OTEL_RESOURCE_ATTRIBUTES=service.version=1.0.0,deployment.environment.name=development
+      - KAFKA_BROKERS=kafka:9092
+      - DATABASE_URL=postgres://courier:courier123@postgres:5432/courier?sslmode=disable
+      - SERVICE_PORT=8080
+    depends_on:
+      kafka:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      otel-collector:
+        condition: service_started
+
+  mid-mile:
+    build: ./mid-mile
+    labels:
+      approach: kafka
+    deploy:
+      replicas: 3
+    environment:
+      - OTEL_SERVICE_NAME=mid-mile
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
+      - OTEL_RESOURCE_ATTRIBUTES=service.version=1.0.0,deployment.environment.name=development
+      - KAFKA_BROKERS=kafka:9092
+      - DATABASE_URL=postgres://courier:courier123@postgres:5432/courier?sslmode=disable
+      - SERVICE_PORT=8080
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      otel-collector:
+        condition: service_started
+
+  last-mile:
+    build: ./last-mile
+    labels:
+      approach: kafka
+    deploy:
+      replicas: 10
+    environment:
+      - OTEL_SERVICE_NAME=last-mile
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
+      - OTEL_RESOURCE_ATTRIBUTES=service.version=1.0.0,deployment.environment.name=development
+      - KAFKA_BROKERS=kafka:9092
+      - DATABASE_URL=postgres://courier:courier123@postgres:5432/courier?sslmode=disable
+      - SERVICE_PORT=8080
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      otel-collector:
+        condition: service_started
+
+  # --- Infrastructure ---
+  postgres:
+    image: postgres:16-alpine
+    labels:
+      approach: kafka
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: courier
+      POSTGRES_USER: courier
+      POSTGRES_PASSWORD: courier123
+    volumes:
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: pg_isready -U courier -d courier
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  kafka:
+    image: apache/kafka:3.8.0
+    labels:
+      approach: kafka
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_NODE_ID: 0
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 0@kafka:9093
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      CLUSTER_ID: "courier-kafka-cluster-001"
+    healthcheck:
+      test: /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list
+      interval: 10s
+      timeout: 5s
+      retries: 5
+  # This service will run once to create the necessary Kafka topics before the application services start producing/consuming messages.
+  kafka-init:
+    image: apache/kafka:3.8.0
+    labels:
+      approach: kafka
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command: |
+      "
+      /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic package.picked_up --partitions 3 --replication-factor 1
+      /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic package.in_transit --partitions 10 --replication-factor 1
+      /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic package.delivered --partitions 10 --replication-factor 1
+      /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic package.delivery_failed --partitions 3 --replication-factor 1
+      "
+    restart: "no"
+
+  kafka-exporter:
+    image: danielqsj/kafka-exporter:v1.7.0
+    labels:
+      approach: kafka
+    command:
+      - --kafka.server=kafka:9092
+      - --topic.filter=.*
+      - --group.filter=.*
+    ports:
+      - "9308:9308"
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    labels:
+      approach: kafka
+    ports:
+      - "8080:8080"
+    environment:
+      - KAFKA_CLUSTERS_0_NAME=courier-cluster
+      - KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS=kafka:9092
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  web-ui:
+    build: ./web-ui
+    labels:
+      approach: kafka
+    ports:
+      - "3001:3000"
+    environment:
+      - FIRST_MILE_URL=http://first-mile:8080
+      - AUTH_SECRET=courier-dev-secret-change-in-prod
+    depends_on:
+      - first-mile
+
+  locust:
+    build: ./locust
+    labels:
+      approach: kafka
+    ports:
+      - "8089:8089"
+    command: -f /mnt/locust/locustfile.py --host=http://first-mile:8080
+    depends_on:
+      - first-mile
+
+  # --- Observability Stack ---
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.100.0
+    labels:
+      approach: kafka
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./otel-collector/config.yaml:/etc/otelcol/config.yaml
+    ports:
+      - "4317:4317"   # OTLP gRPC
+      - "4318:4318"   # OTLP HTTP
+      - "8888:8888"   # Collector metrics
+
+  tempo:
+    image: grafana/tempo:2.4.1
+    labels:
+      approach: kafka
+    command: ["-config.file=/etc/tempo/config.yaml"]
+    volumes:
+      - ./tempo/config.yaml:/etc/tempo/config.yaml
+    ports:
+      - "3200:3200"
+
+  prometheus:
+    image: prom/prometheus:v2.51.0
+    labels:
+      approach: kafka
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --web.enable-remote-write-receiver
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+    ports:
+      - "9090:9090"
+
+  loki:
+    image: grafana/loki:2.9.5
+    labels:
+      approach: kafka
+    command: ["-config.file=/etc/loki/config.yaml"]
+    volumes:
+      - ./loki/config.yaml:/etc/loki/config.yaml
+    ports:
+      - "3100:3100"
+
+  grafana:
+    image: grafana/grafana:10.4.0
+    labels:
+      approach: kafka
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_AUTH_ANONYMOUS_ENABLED=true
+      - GF_AUTH_ANONYMOUS_ORG_ROLE=Admin
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning
+    depends_on:
+      - tempo
+      - prometheus
+      - loki

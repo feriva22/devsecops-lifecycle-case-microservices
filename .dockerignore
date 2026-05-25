@@ -1,0 +1,38 @@
+# Version control
+.git
+.gitignore
+
+# Local tool artifacts
+.agents/
+.claude/
+
+# Node.js / JS build outputs
+node_modules/
+**/node_modules/
+.npm/
+.pnpm-store/
+**/.next/
+**/dist/
+**/build/
+**/coverage/
+**/.turbo/
+**/.cache/
+
+# Python artifacts
+**/__pycache__/
+**/.pytest_cache/
+**/.venv/
+
+# Logs and temp files
+*.log
+*.tmp
+*.temp
+*.tsbuildinfo
+
+# Environment files
+.env
+.env.*
+
+# OS files
+.DS_Store
+Thumbs.db

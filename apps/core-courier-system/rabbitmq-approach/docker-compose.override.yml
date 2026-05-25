@@ -1,0 +1,27 @@
+services:
+  rabbitmq:
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+
+  tempo:
+    volumes:
+      - tempo_data:/tmp/tempo
+
+  prometheus:
+    volumes:
+      - prometheus_data:/prometheus
+
+  loki:
+    volumes:
+      - loki_data:/loki
+
+  grafana:
+    volumes:
+      - grafana_data:/var/lib/grafana
+
+volumes:
+  rabbitmq_data:
+  tempo_data:
+  prometheus_data:
+  loki_data:
+  grafana_data:

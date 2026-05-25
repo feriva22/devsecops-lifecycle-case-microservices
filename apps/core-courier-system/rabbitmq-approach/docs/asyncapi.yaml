@@ -1,0 +1,413 @@
+asyncapi: 3.1.0
+
+info:
+  title: Core Courier System (RabbitMQ)
+  version: 1.0.0
+  description: |
+    Event-driven messaging specification for the Core Courier System using RabbitMQ.
+    Three microservices (first-mile, mid-mile, last-mile) communicate via AMQP
+    topic exchange to track package lifecycle from pickup through sorting to final delivery.
+  contact:
+    name: Platform Team
+
+servers:
+  development:
+    host: rabbitmq:5672
+    protocol: amqp
+    description: Single-node RabbitMQ with management plugin (development)
+
+defaultContentType: application/json
+
+channels:
+  packagePickedUp:
+    address: courier.events/package.picked_up
+    description: |
+      Published by first-mile when a courier successfully picks up a package.
+      Routed via topic exchange to mid-mile-queue for sorting and transit assignment.
+    messages:
+      packagePickedUpMessage:
+        $ref: "#/components/messages/PackagePickedUp"
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: courier.events
+          type: topic
+          durable: true
+        queue:
+          name: mid-mile-queue
+          durable: true
+          exclusive: false
+          autoDelete: false
+
+  packageInTransit:
+    address: courier.events/package.in_transit
+    description: |
+      Published by mid-mile after sorting and transit assignment.
+      Routed via topic exchange to last-mile-queue for delivery attempts.
+    messages:
+      packageInTransitMessage:
+        $ref: "#/components/messages/PackageInTransit"
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: courier.events
+          type: topic
+          durable: true
+        queue:
+          name: last-mile-queue
+          durable: true
+          exclusive: false
+          autoDelete: false
+
+  packageDelivered:
+    address: courier.events/package.delivered
+    description: |
+      Published by last-mile when a package is successfully delivered to the recipient.
+      Available for downstream analytics and notification services.
+    messages:
+      packageDeliveredMessage:
+        $ref: "#/components/messages/PackageDelivered"
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: courier.events
+          type: topic
+          durable: true
+
+  packageDeliveryFailed:
+    address: courier.events/package.delivery_failed
+    description: |
+      Published by last-mile when all delivery attempts are exhausted.
+      Routed to dead letter exchange for manual intervention.
+    messages:
+      packageDeliveryFailedMessage:
+        $ref: "#/components/messages/PackageDeliveryFailed"
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: courier.events
+          type: topic
+          durable: true
+
+operations:
+  publishPackagePickedUp:
+    action: send
+    channel:
+      $ref: "#/channels/packagePickedUp"
+    summary: Publish package picked up event to courier.events exchange
+    bindings:
+      amqp:
+        deliveryMode: 2
+        mandatory: false
+
+  consumePackagePickedUp:
+    action: receive
+    channel:
+      $ref: "#/channels/packagePickedUp"
+    summary: Consume picked up events from mid-mile-queue for sorting
+    bindings:
+      amqp:
+        ack: true
+
+  publishPackageInTransit:
+    action: send
+    channel:
+      $ref: "#/channels/packageInTransit"
+    summary: Publish package in-transit event after sorting
+    bindings:
+      amqp:
+        deliveryMode: 2
+        mandatory: false
+
+  consumePackageInTransit:
+    action: receive
+    channel:
+      $ref: "#/channels/packageInTransit"
+    summary: Consume in-transit events from last-mile-queue for delivery
+    bindings:
+      amqp:
+        ack: true
+
+  publishPackageDelivered:
+    action: send
+    channel:
+      $ref: "#/channels/packageDelivered"
+    summary: Publish successful delivery event
+    bindings:
+      amqp:
+        deliveryMode: 2
+        mandatory: false
+
+  publishPackageDeliveryFailed:
+    action: send
+    channel:
+      $ref: "#/channels/packageDeliveryFailed"
+    summary: Publish failed delivery event
+    bindings:
+      amqp:
+        deliveryMode: 2
+        mandatory: false
+
+components:
+  messages:
+    PackagePickedUp:
+      name: PackagePickedUp
+      title: Package Picked Up
+      summary: A package has been picked up by a courier
+      contentType: application/json
+      headers:
+        type: object
+        properties:
+          traceparent:
+            type: string
+            description: W3C Trace Context propagation header
+          tracestate:
+            type: string
+            description: W3C Trace State header
+      payload:
+        $ref: "#/components/schemas/PackagePickedUpPayload"
+      bindings:
+        amqp:
+          messageId:
+            type: string
+            description: package_id as message identifier
+
+    PackageInTransit:
+      name: PackageInTransit
+      title: Package In Transit
+      summary: A package has been sorted and assigned to transit between hubs
+      contentType: application/json
+      headers:
+        type: object
+        properties:
+          traceparent:
+            type: string
+            description: W3C Trace Context propagation header
+          tracestate:
+            type: string
+            description: W3C Trace State header
+      payload:
+        $ref: "#/components/schemas/PackageInTransitPayload"
+      bindings:
+        amqp:
+          messageId:
+            type: string
+            description: package_id as message identifier
+
+    PackageDelivered:
+      name: PackageDelivered
+      title: Package Delivered
+      summary: A package has been successfully delivered to the recipient
+      contentType: application/json
+      headers:
+        type: object
+        properties:
+          traceparent:
+            type: string
+            description: W3C Trace Context propagation header
+          tracestate:
+            type: string
+            description: W3C Trace State header
+      payload:
+        $ref: "#/components/schemas/DeliveryResultPayload"
+      bindings:
+        amqp:
+          messageId:
+            type: string
+            description: package_id as message identifier
+
+    PackageDeliveryFailed:
+      name: PackageDeliveryFailed
+      title: Package Delivery Failed
+      summary: All delivery attempts exhausted — package returned to hub
+      contentType: application/json
+      headers:
+        type: object
+        properties:
+          traceparent:
+            type: string
+            description: W3C Trace Context propagation header
+          tracestate:
+            type: string
+            description: W3C Trace State header
+      payload:
+        $ref: "#/components/schemas/DeliveryResultPayload"
+      bindings:
+        amqp:
+          messageId:
+            type: string
+            description: package_id as message identifier
+
+  schemas:
+    PackagePickedUpPayload:
+      type: object
+      description: Event emitted when a courier picks up a package from sender
+      required:
+        - package_id
+        - status
+        - weight_kg
+        - priority
+        - courier_id
+        - pickup_time
+        - origin_hub
+        - correlation_id
+      properties:
+        package_id:
+          type: string
+          format: uuid
+          description: Unique identifier for the package
+          examples:
+            - "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+        status:
+          type: string
+          enum:
+            - picked_up
+          description: Package status at this stage
+        weight_kg:
+          type: number
+          format: double
+          minimum: 0.1
+          maximum: 50
+          description: Package weight in kilograms
+          examples:
+            - 2.5
+        priority:
+          type: string
+          enum:
+            - standard
+            - express
+            - same-day
+          description: Delivery priority level
+        courier_id:
+          type: string
+          format: uuid
+          description: Identifier of the courier who picked up the package
+        pickup_time:
+          type: string
+          format: date-time
+          description: ISO 8601 timestamp of when the package was picked up
+          examples:
+            - "2026-05-24T10:30:00Z"
+        origin_hub:
+          type: string
+          description: Hub where the package was picked up
+          examples:
+            - "hub-jakarta-01"
+        correlation_id:
+          type: string
+          description: Trace ID from first-mile for cross-service trace correlation
+          examples:
+            - "4bf92f3577b34da6a3ce929d0e0e4736"
+
+    PackageInTransitPayload:
+      type: object
+      description: Event emitted after sorting, with transit assignment details
+      required:
+        - package_id
+        - status
+        - weight_kg
+        - priority
+        - courier_id
+        - pickup_time
+        - origin_hub
+        - destination_hub
+        - correlation_id
+        - transit_km
+      properties:
+        package_id:
+          type: string
+          format: uuid
+          description: Unique identifier for the package
+        status:
+          type: string
+          enum:
+            - in_transit
+          description: Package status at this stage
+        weight_kg:
+          type: number
+          format: double
+          minimum: 0.1
+          maximum: 50
+          description: Package weight in kilograms
+        priority:
+          type: string
+          enum:
+            - standard
+            - express
+            - same-day
+          description: Delivery priority level
+        courier_id:
+          type: string
+          format: uuid
+          description: Identifier of the assigned courier
+        pickup_time:
+          type: string
+          format: date-time
+          description: Original pickup timestamp (carried forward)
+        origin_hub:
+          type: string
+          description: Hub where the package was picked up
+          examples:
+            - "hub-jakarta-01"
+        destination_hub:
+          type: string
+          description: Destination hub assigned during sorting
+          examples:
+            - "hub-surabaya-01"
+            - "hub-bandung-01"
+            - "hub-semarang-01"
+        correlation_id:
+          type: string
+          description: Trace ID from first-mile for cross-service trace correlation
+        transit_km:
+          type: number
+          format: double
+          description: Distance in kilometers between origin and destination hub
+          examples:
+            - 350.5
+
+    DeliveryResultPayload:
+      type: object
+      description: Result of delivery attempt(s) — used for both success and failure events
+      required:
+        - package_id
+        - status
+        - attempts
+      properties:
+        package_id:
+          type: string
+          format: uuid
+          description: Unique identifier for the package
+        status:
+          type: string
+          enum:
+            - delivered
+            - failed
+          description: Final delivery outcome
+        attempts:
+          type: integer
+          minimum: 1
+          maximum: 3
+          description: Number of delivery attempts made
+        delivered_at:
+          type: string
+          format: date-time
+          description: ISO 8601 timestamp of successful delivery (null if failed)
+          examples:
+            - "2026-05-24T14:22:00Z"
+        receiver_name:
+          type: string
+          description: Name of the person who received the package
+          examples:
+            - "Recipient"
+        proof_type:
+          type: string
+          enum:
+            - signature
+            - photo
+            - otp
+          description: Type of delivery proof collected

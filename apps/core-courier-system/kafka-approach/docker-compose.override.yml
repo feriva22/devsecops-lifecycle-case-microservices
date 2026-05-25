@@ -1,0 +1,27 @@
+services:
+  kafka:
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+
+  tempo:
+    volumes:
+      - tempo_data:/tmp/tempo
+
+  prometheus:
+    volumes:
+      - prometheus_data:/prometheus
+
+  loki:
+    volumes:
+      - loki_data:/loki
+
+  grafana:
+    volumes:
+      - grafana_data:/var/lib/grafana
+
+volumes:
+  kafka_data:
+  tempo_data:
+  prometheus_data:
+  loki_data:
+  grafana_data:

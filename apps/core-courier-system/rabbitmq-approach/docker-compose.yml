@@ -1,0 +1,189 @@
+services:
+  # --- Application Services ---
+  first-mile:
+    build: ./first-mile
+    labels:
+      approach: rabbitmq
+    ports:
+      - "8082:8080"
+    environment:
+      - OTEL_SERVICE_NAME=first-mile
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
+      - OTEL_RESOURCE_ATTRIBUTES=service.version=1.0.0,deployment.environment.name=development
+      - RABBITMQ_URL=amqp://courier:courier123@rabbitmq:5672/
+      - DATABASE_URL=postgres://courier:courier123@postgres:5432/courier?sslmode=disable
+      - SERVICE_PORT=8080
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      otel-collector:
+        condition: service_started
+
+  mid-mile:
+    build: ./mid-mile
+    labels:
+      approach: rabbitmq
+    deploy:
+      replicas: 3
+    environment:
+      - OTEL_SERVICE_NAME=mid-mile
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
+      - OTEL_RESOURCE_ATTRIBUTES=service.version=1.0.0,deployment.environment.name=development
+      - RABBITMQ_URL=amqp://courier:courier123@rabbitmq:5672/
+      - DATABASE_URL=postgres://courier:courier123@postgres:5432/courier?sslmode=disable
+      - SERVICE_PORT=8080
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      otel-collector:
+        condition: service_started
+
+  last-mile:
+    build: ./last-mile
+    labels:
+      approach: rabbitmq
+    deploy:
+      replicas: 10
+    environment:
+      - OTEL_SERVICE_NAME=last-mile
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
+      - OTEL_RESOURCE_ATTRIBUTES=service.version=1.0.0,deployment.environment.name=development
+      - RABBITMQ_URL=amqp://courier:courier123@rabbitmq:5672/
+      - DATABASE_URL=postgres://courier:courier123@postgres:5432/courier?sslmode=disable
+      - SERVICE_PORT=8080
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      otel-collector:
+        condition: service_started
+
+  # --- Infrastructure ---
+  postgres:
+    image: postgres:16-alpine
+    labels:
+      approach: rabbitmq
+    ports:
+      - "5433:5432"
+    environment:
+      POSTGRES_DB: courier
+      POSTGRES_USER: courier
+      POSTGRES_PASSWORD: courier123
+    volumes:
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: pg_isready -U courier -d courier
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    labels:
+      approach: rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+      - "15692:15692"
+    environment:
+      RABBITMQ_DEFAULT_USER: courier
+      RABBITMQ_DEFAULT_PASS: courier123
+      RABBITMQ_DEFAULT_VHOST: /
+    volumes:
+      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf
+      - ./rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins
+    healthcheck:
+      test: rabbitmq-diagnostics -q ping
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  web-ui:
+    build: ./web-ui
+    labels:
+      approach: rabbitmq
+    ports:
+      - "3002:3000"
+    environment:
+      - FIRST_MILE_URL=http://first-mile:8080
+      - AUTH_SECRET=courier-dev-secret-change-in-prod
+    depends_on:
+      - first-mile
+
+  locust:
+    build: ./locust
+    labels:
+      approach: rabbitmq
+    ports:
+      - "8090:8089"
+    command: -f /mnt/locust/locustfile.py --host=http://first-mile:8080
+    depends_on:
+      - first-mile
+
+  # --- Observability Stack ---
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.100.0
+    labels:
+      approach: rabbitmq
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./otel-collector/config.yaml:/etc/otelcol/config.yaml
+    ports:
+      - "4327:4317"
+      - "4328:4318"
+      - "8889:8888"
+
+  tempo:
+    image: grafana/tempo:2.4.1
+    labels:
+      approach: rabbitmq
+    command: ["-config.file=/etc/tempo/config.yaml"]
+    volumes:
+      - ./tempo/config.yaml:/etc/tempo/config.yaml
+    ports:
+      - "3201:3200"
+
+  prometheus:
+    image: prom/prometheus:v2.51.0
+    labels:
+      approach: rabbitmq
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --web.enable-remote-write-receiver
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+    ports:
+      - "9091:9090"
+
+  loki:
+    image: grafana/loki:2.9.5
+    labels:
+      approach: rabbitmq
+    command: ["-config.file=/etc/loki/config.yaml"]
+    volumes:
+      - ./loki/config.yaml:/etc/loki/config.yaml
+    ports:
+      - "3101:3100"
+
+  grafana:
+    image: grafana/grafana:10.4.0
+    labels:
+      approach: rabbitmq
+    ports:
+      - "3003:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_AUTH_ANONYMOUS_ENABLED=true
+      - GF_AUTH_ANONYMOUS_ORG_ROLE=Admin
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning
+    depends_on:
+      - tempo
+      - prometheus
+      - loki
