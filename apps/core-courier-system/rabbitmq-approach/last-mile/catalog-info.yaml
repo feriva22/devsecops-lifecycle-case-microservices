@@ -1,0 +1,10 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: rabbitmq-last-mile
+  title: RabbitMQ Last Mile Service
+  description: Delivery orchestration service that handles in-transit and delivered package events.
+spec:
+  type: service
+  lifecycle: experimental
+  owner: group:default/core-courier-platform

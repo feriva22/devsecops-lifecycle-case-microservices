@@ -1,0 +1,10 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: kafka-mid-mile
+  title: Kafka Mid Mile Service
+  description: Processing service that consumes pickup events and updates courier state in Postgres.
+spec:
+  type: service
+  lifecycle: experimental
+  owner: group:default/core-courier-platform

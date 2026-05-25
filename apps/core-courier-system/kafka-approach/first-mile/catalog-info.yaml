@@ -1,0 +1,10 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: kafka-first-mile
+  title: Kafka First Mile Service
+  description: Pickup service that accepts courier requests and publishes package events to Kafka.
+spec:
+  type: service
+  lifecycle: experimental
+  owner: group:default/core-courier-platform

@@ -1,0 +1,10 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: kafka-web-ui
+  title: Kafka Web UI
+  description: Next.js web interface for tracking courier workflows and interacting with the first-mile API.
+spec:
+  type: website
+  lifecycle: experimental
+  owner: group:default/core-courier-platform
